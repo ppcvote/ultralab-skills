@@ -18,6 +18,9 @@ const pages = {
 }
 const server = http.createServer((req, res) => {
   if (req.url === '/broken') return req.socket.destroy()
+  if (req.url === '/moved') return res.writeHead(302, { location: '/article' }).end()
+  if (req.url === '/down') return res.writeHead(503).end('try later\n')
+  if (req.url.startsWith('/strict')) return res.writeHead(req.url === '/strict' ? 200 : 500).end(req.url === '/strict' ? HIT : 'error\n')
   if (req.url.startsWith('/spa')) return res.end(HIT + PADDING) // same page for every route
   res.statusCode = pages[req.url] ? 200 : 404
   res.end(pages[req.url] ?? 'not found\n')
@@ -38,3 +41,11 @@ test('aborts when every route serves the string on a large page', async () => as
 test('reverse check catches the string on a large page', async () => assert.equal(await run('/article', { NEGATIVE_URL: `${base}/hidden-large` }), 1))
 test('reverse check passes on a clean page', async () => assert.equal(await run('/article', { NEGATIVE_URL: `${base}/clean` }), 0))
 test('a failed fetch is not reported as clean', async () => assert.equal(await run('/article', { NEGATIVE_URL: `${base}/broken` }), 3))
+for (const path of ['/moved', '/down']) {
+  test(`${path} is not reported as clean or as a miss`, async () => {
+    assert.equal(await run('/article', { NEGATIVE_URL: base + path }), 3)
+    assert.equal(await run(path), 3)
+  })
+}
+test('reverse check accepts 404 as hidden', async () => assert.equal(await run('/article', { NEGATIVE_URL: `${base}/gone` }), 0))
+test('a server error for the made-up address is a working control', async () => assert.equal(await run('/strict'), 0))

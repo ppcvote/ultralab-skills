@@ -22,7 +22,8 @@ if [ -z "$TARGET" ] || [ -z "$EXPECT" ]; then
   exit 64
 fi
 
-fetch() { curl -s --max-time 20 "$1"; }
+# Prints the page, then its HTTP status on a last line of its own.
+fetch() { curl -s --max-time 20 -w '\n%{http_code}' "$1"; }
 
 # -F is deliberate: treat EXPECT as a fixed string, not a regex. Article titles
 # routinely contain . ? * [ $ and a regex match on those produces false passes.
@@ -33,11 +34,20 @@ fetch() { curl -s --max-time 20 "$1"; }
 #
 # A page that cannot be fetched is not a page without the string, so that stops the
 # run instead of counting as "not found" (which the control and the reverse check
-# would both read as good news).
+# would both read as good news). The same goes for a redirect or a server error:
+# the page itself was never seen. 404 and 403 are real answers, since a hidden page
+# may well return them. The control passes "any-status", because an error for a
+# made-up address is what it hopes for.
 check() {
-  local body
+  local body status
   if ! body="$(fetch "$1")"; then
     echo "ABORT: could not fetch $1, so nothing was verified." >&2
+    exit 3
+  fi
+  status="${body##*$'\n'}"
+  body="${body%$'\n'*}"
+  if [ "${2:-}" != "any-status" ] && [[ "$status" == [35]* ]]; then
+    echo "ABORT: $1 answered HTTP $status, so its content was not verified." >&2
     exit 3
   fi
   [[ "$body" == *"$EXPECT"* ]]
@@ -45,7 +55,7 @@ check() {
 
 echo "== Positive control: prove this check can fail =="
 BOGUS="${TARGET%%\?*}__definitely_not_here_$RANDOM"
-if check "$BOGUS"; then
+if check "$BOGUS" any-status; then
   cat <<'EOF' >&2
 ABORT: the check passed against a target that does not exist.
 Nothing this run reports can be trusted.
@@ -76,7 +86,7 @@ if [ "${UNIQUE:-0}" = "1" ]; then
   echo
   echo "== Uniqueness: is this string on every page anyway =="
   ROOT="$(printf '%s' "$TARGET" | sed -E 's#(https?://[^/]+).*#\1#')"
-  if check "$ROOT"; then
+  if check "$ROOT/"; then
     echo "WARN: the site root also contains \"$EXPECT\". This string is a weak assertion; pick a more specific one."
   else
     echo "OK: not present on the site root, so the assertion is specific enough."
