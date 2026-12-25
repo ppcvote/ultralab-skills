@@ -26,7 +26,22 @@ fetch() { curl -s --max-time 20 "$1"; }
 
 # -F is deliberate: treat EXPECT as a fixed string, not a regex. Article titles
 # routinely contain . ? * [ $ and a regex match on those produces false passes.
-check() { fetch "$1" | grep -qF -- "$EXPECT"; }
+#
+# The page is read in full before matching. `curl | grep -q` under pipefail reports
+# "not found" for a string near the top of a large page: grep exits on the match,
+# curl fails on the closed pipe, and that failure becomes the result.
+#
+# A page that cannot be fetched is not a page without the string, so that stops the
+# run instead of counting as "not found" (which the control and the reverse check
+# would both read as good news).
+check() {
+  local body
+  if ! body="$(fetch "$1")"; then
+    echo "ABORT: could not fetch $1, so nothing was verified." >&2
+    exit 3
+  fi
+  [[ "$body" == *"$EXPECT"* ]]
+}
 
 echo "== Positive control: prove this check can fail =="
 BOGUS="${TARGET%%\?*}__definitely_not_here_$RANDOM"
@@ -61,7 +76,7 @@ if [ "${UNIQUE:-0}" = "1" ]; then
   echo
   echo "== Uniqueness: is this string on every page anyway =="
   ROOT="$(printf '%s' "$TARGET" | sed -E 's#(https?://[^/]+).*#\1#')"
-  if fetch "$ROOT" | grep -qF -- "$EXPECT"; then
+  if check "$ROOT"; then
     echo "WARN: the site root also contains \"$EXPECT\". This string is a weak assertion; pick a more specific one."
   else
     echo "OK: not present on the site root, so the assertion is specific enough."
